@@ -11,6 +11,10 @@ import { preliminary } from './precheck.js';
 import { trace } from '../policy/trace.js';
 import { reconstruct } from './audit.js';
 import { activeNetwork, approve, install, readPolicy, saveReview, savedReview, stagePolicy } from './workflow.js';
+import {
+  permitBriefing, permitCheck, permitClose, permitExtensionApprove, permitExtensionRequest,
+  permitList, permitOverlayForFlow, permitApprove, permitRequest, permitShow, permitWithdraw,
+} from './permit-workflow.js';
 
 export function boundaryService({ database, clock = Date.now }) {
   const q = store(database);
@@ -29,7 +33,7 @@ export function boundaryService({ database, clock = Date.now }) {
     history: (after, limit) => eventPage(q, integer(after, 0, Number.MAX_SAFE_INTEGER, 'after'),
       integer(limit, 1, 100, 'limit')),
     slice: (hash, filter) => slice(q, hash, filter),
-    handover: (expected, bootstrap = false) => handover(q, expected, bootstrap),
+    handover: (expected, bootstrap = false) => handover(q, expected, bootstrap, now()),
     pack: (hash) => packReview(q, hash),
     ledger: () => inspectLedger(q),
     reconstruct: (hash) => q.read(() => reconstruct(q, hash)),
@@ -50,10 +54,15 @@ export function boundaryService({ database, clock = Date.now }) {
         const network = activeNetwork(state);
         const active = readPolicy(q, network, state.active);
         const candidate = state.candidate && readPolicy(q, network, state.candidate);
+        const permitCounts = q.all("SELECT status, COUNT(*) AS n FROM permits GROUP BY status")
+          .reduce((acc, row) => ({ ...acc, [row.status]: row.n }), {});
         return {
           site: network.document.site, networkDigest: network.digest,
           active: { id: state.active, digest: active.digest },
           candidate: candidate ? { id: state.candidate, digest: candidate.digest } : null,
+          permits: { requested: permitCounts.requested ?? 0, approved: permitCounts.approved ?? 0,
+            withdrawn: permitCounts.withdrawn ?? 0, closed: permitCounts.closed ?? 0, total:
+              Object.values(permitCounts).reduce((a, b) => a + b, 0) },
           changedAt: state.changed_at,
         };
       });
@@ -67,8 +76,35 @@ export function boundaryService({ database, clock = Date.now }) {
         const network = activeNetwork(state);
         const active = readPolicy(q, network, state.active);
         const candidate = state.candidate ? readPolicy(q, network, state.candidate) : null;
-        return trace(network, active, candidate, { ...input, protocol, port });
+        const overlay = permitOverlayForFlow(q, { ...input, protocol, port }, now());
+        return trace(network, active, candidate, { ...input, protocol, port }, overlay);
       });
     },
+
+    // Temporary maintenance permits: exact scope + bounded lifetime, bound to the
+    // plan active when the request is filed, never merged into the baseline.
+    permitRequest: (document) => q.write(() => permitRequest(q, document, now())),
+    requestPermit: (document) => q.write(() => permitRequest(q, document, now())),
+    createPermit: (document) => q.write(() => permitRequest(q, document, now())),
+    permitCheck: (selection = {}) => q.read(() => permitCheck(q, selection, now())),
+    checkPermit: (selection = {}) => q.read(() => permitCheck(q, selection, now())),
+    permitApprove: (input) => q.write(() => permitApprove(q, input, now())),
+    approvePermit: (input) => q.write(() => permitApprove(q, input, now())),
+    permitExtension: (input) => q.write(() => permitExtensionRequest(q, input, now())),
+    requestPermitExtension: (input) => q.write(() => permitExtensionRequest(q, input, now())),
+    permitExtensionApprove: (input) => q.write(() => permitExtensionApprove(q, input, now())),
+    approvePermitExtension: (input) => q.write(() => permitExtensionApprove(q, input, now())),
+    permitWithdraw: (input) => q.write(() => permitWithdraw(q, input, now())),
+    withdrawPermit: (input) => q.write(() => permitWithdraw(q, input, now())),
+    permitClose: (input) => q.write(() => permitClose(q, input, now())),
+    closePermit: (input) => q.write(() => permitClose(q, input, now())),
+    permitList: (filter = {}) => q.read(() => permitList(q, filter, now())),
+    listPermits: (filter = {}) => q.read(() => permitList(q, filter, now())),
+    permitShow: (id) => q.read(() => permitShow(q, id, now())),
+    showPermit: (id) => q.read(() => permitShow(q, id, now())),
+    getPermit: (id) => q.read(() => permitShow(q, id, now())),
+    permitAudit: (id) => q.read(() => permitShow(q, id, now())),
+    permitBriefing: () => q.read(() => permitBriefing(q, now())),
+    permitHandover: () => q.read(() => permitBriefing(q, now())),
   };
 }

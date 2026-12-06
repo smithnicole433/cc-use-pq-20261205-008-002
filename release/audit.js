@@ -46,12 +46,17 @@ export function reconstruct(q, reference) {
   const inputs = pinnedObservations(q, network, report.inputs, window);
   ensure(inputs.every(({ recorded: created }) => created <= recorded.created),
     'review_time_integrity', 'Evidence was registered after the saved review');
-  const rebuilt = evaluate(q, network, active, candidate, window, inputs);
+  const rebuilt = evaluate(q, network, active, candidate, window, inputs, report.permitGrants ?? []);
   ensure(rebuilt.digest === reference && eventMatches(q, recorded),
     'review_integrity', 'Review cannot be reconstructed from saved evidence and audit event');
   return {
     digest: reference, originalActive: report.active.id, candidate: report.candidate.id,
     signedInputs: inputs.length, blockers: report.blockers, warnings: report.warnings,
+    permitGrants: (report.permitGrants ?? []).map((grant) => ({
+      id: grant.id, digest: grant.digest, status: grant.status,
+      scope: grant.path, phaseWindow: { from: grant.validFrom, through: grant.effectiveThrough },
+    })),
+    permitTraffic: report.observed.permitTraffic ?? [],
     approval: grant(q, recorded), consistent: true,
   };
 }

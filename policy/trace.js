@@ -18,13 +18,14 @@ function explanation(ruleSet, flow) {
   return { id: doc.id, ...engine.decide(flow), matches, equivalentRange };
 }
 
-export function trace(network, active, candidate, input) {
+export function trace(network, active, candidate, input, temporaryPermits = []) {
   const flow = { source: locate(network, input.source), target: locate(network, input.target),
     protocol: input.protocol, port: input.port };
   return {
     zones: flow,
     active: explanation(active, flow),
     candidate: candidate ? explanation(candidate, flow) : null,
+    temporaryPermits,
     obligations: network.document.contracts.filter(({ path }) => includes(path, flow))
       .map(({ id, kind, minimum }) => ({ id, kind, minimum })),
     candidateViolations: candidate ? contractViolations(network, candidate.engine).filter(({ path }) =>

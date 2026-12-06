@@ -1,6 +1,7 @@
 import { digest, ensure, token } from '../config/values.js';
 import { installation } from '../persistence/database.js';
 import { reconstruct } from './audit.js';
+import { permitBriefing } from './permit-workflow.js';
 import { activeNetwork, readPolicy } from './workflow.js';
 
 function initial(q, active, network) {
@@ -22,16 +23,17 @@ function approved(q, active, row) {
   };
 }
 
-function ticket(network, active, decision) {
+function ticket(network, active, decision, permits) {
   const handover = {
     version: 1, site: network.document.site, networkDigest: network.digest,
     policy: active.doc, policyDigest: active.digest,
     boundaries: network.document.zones, decision,
+    temporaryPermits: permits,
   };
   return { handover, digest: digest(JSON.stringify(handover)) };
 }
 
-export function handover(q, expected, permitBootstrap) {
+export function handover(q, expected, permitBootstrap, now) {
   const request = token(expected, 'expected approved reference');
   ensure(typeof permitBootstrap === 'boolean', 'bootstrap_flag', 'bootstrap option must be boolean');
   return q.read(() => {
@@ -39,12 +41,13 @@ export function handover(q, expected, permitBootstrap) {
     ensure(state.active === request, 'active_changed', 'Approved policy changed before handover');
     const network = activeNetwork(state);
     const active = readPolicy(q, network, state.active);
+    const permits = permitBriefing(q, now);
     const row = q.get(`
       SELECT id, time, details FROM events WHERE kind='activated' AND subject=? ORDER BY id DESC LIMIT 1`, request);
     if (row) {
-      return ticket(network, active, approved(q, active, row));
+      return ticket(network, active, approved(q, active, row), permits);
     }
     ensure(permitBootstrap, 'handover_bootstrap', 'Bootstrap reference has no observational approval');
-    return ticket(network, active, initial(q, active, network));
+    return ticket(network, active, initial(q, active, network), permits);
   });
 }

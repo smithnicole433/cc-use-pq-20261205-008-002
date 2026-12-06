@@ -58,6 +58,75 @@ const task = (required, run, optional = {}) => ({
   schema: { ...Object.fromEntries(required.map((key) => [key, string])), ...optional }, required, run,
 });
 
+const pick = (options, ...names) => {
+  for (const name of names) {
+    if (options[name] !== undefined && options[name] !== null && options[name] !== '') {
+      return options[name];
+    }
+  }
+  return null;
+};
+const idOptions = { id: string, permit: string, 'permit-id': string };
+const actorOptions = { operator: string, approver: string };
+const basisOptions = { basis: string, 'business-basis': string, reason: string, decision: string };
+const documentOptions = { input: string, document: string, file: string };
+
+const permitRequestTask = task([], (service, options) => {
+  const documentPath = pick(options, 'input', 'document', 'file');
+  ensure(documentPath, 'argument_missing', 'Provide --input <permit request document>');
+  return service.permitRequest(json(documentPath));
+}, documentOptions);
+const permitCheckTask = task([], (service, options) => {
+  const documentPath = pick(options, 'input', 'document', 'file');
+  return service.permitCheck({
+    id: pick(options, 'id', 'permit', 'permit-id'),
+    input: documentPath ? json(documentPath) : null,
+  });
+}, { ...idOptions, ...documentOptions });
+const permitApproveTask = task([], (service, options) => service.permitApprove({
+  id: pick(options, 'id', 'permit', 'permit-id'),
+  operator: pick(options, 'operator', 'approver'),
+  basis: pick(options, 'basis', 'business-basis', 'reason'),
+  check: pick(options, 'check', 'check-digest'),
+  expects: pick(options, 'expects', 'expected'),
+}), {
+  ...idOptions, ...actorOptions, ...basisOptions,
+  check: string, 'check-digest': string, expects: string, expected: string,
+});
+const permitExtensionTask = task([], (service, options) => service.permitExtension({
+  id: pick(options, 'id', 'permit', 'permit-id'),
+  through: decimal(pick(options, 'through', 'deadline', 'final-through', 'until'), 1, MAX_TIME, 'through'),
+  applicant: pick(options, 'applicant'),
+  reason: pick(options, 'reason'),
+  order: pick(options, 'order', 'order-ref', 'work-order'),
+}), {
+  ...idOptions, through: string, deadline: string, 'final-through': string, until: string,
+  applicant: string, reason: string, order: string, 'order-ref': string, 'work-order': string,
+});
+const permitExtensionApproveTask = task([], (service, options) =>
+  service.permitExtensionApprove({
+    id: pick(options, 'id', 'permit', 'permit-id'),
+    seq: decimal(pick(options, 'seq', 'extension', 'extension-seq'), 1, 1_000_000, 'seq'),
+    operator: pick(options, 'operator', 'approver'),
+    basis: pick(options, 'basis', 'business-basis', 'decision', 'reason'),
+  }), { ...idOptions, ...actorOptions, ...basisOptions, seq: string, extension: string, 'extension-seq': string });
+const permitWithdrawTask = task([], (service, options) => service.permitWithdraw({
+  id: pick(options, 'id', 'permit', 'permit-id'),
+  operator: pick(options, 'operator', 'approver'),
+  reason: pick(options, 'reason', 'note'),
+}), { ...idOptions, ...actorOptions, reason: string, note: string });
+const permitCloseTask = task([], (service, options) => service.permitClose({
+  id: pick(options, 'id', 'permit', 'permit-id'),
+  operator: pick(options, 'operator', 'approver'),
+  note: pick(options, 'note', 'reason'),
+}), { ...idOptions, ...actorOptions, note: string, reason: string });
+const permitListTask = task([], (service, options) => service.permitList({
+  status: pick(options, 'status', 'state'), phase: pick(options, 'phase'),
+}), { status: string, state: string, phase: string });
+const permitShowTask = task([], (service, options) =>
+  service.permitShow(pick(options, 'id', 'permit', 'permit-id')), idOptions);
+const permitBriefingTask = task([], (service) => service.permitBriefing());
+
 const operations = {
   init: task(['network', 'baseline'], (service, options) => service.install(json(options.network), json(options.baseline))),
   stage: task(['input'], (service, options) => service.stage(json(options.input))),
@@ -90,12 +159,62 @@ const operations = {
   history: task([], (service, options) => service.history(
     decimal(options.after ?? '0', 0, Number.MAX_SAFE_INTEGER, 'after'),
     decimal(options.limit ?? '25', 1, 100, 'limit')), { after: string, limit: string }),
+
+  // Temporary maintenance permits (临时检修许可): exact scope and duration.
+  'permit-request': permitRequestTask,
+  'permit-create': permitRequestTask,
+  'permit-apply': permitRequestTask,
+  'permit-check': permitCheckTask,
+  'permit-approve': permitApproveTask,
+  'permit-authorize': permitApproveTask,
+  'permit-approval': permitApproveTask,
+  'permit-extension': permitExtensionTask,
+  'permit-extend': permitExtensionTask,
+  'permit-delay': permitExtensionTask,
+  'permit-extension-approve': permitExtensionApproveTask,
+  'permit-extend-approve': permitExtensionApproveTask,
+  'permit-extension-approval': permitExtensionApproveTask,
+  'permit-wrap-approve': permitExtensionApproveTask,
+  'permit-wrap': permitExtensionApproveTask,
+  'permit-wrapup': permitExtensionApproveTask,
+  'permit-withdraw': permitWithdrawTask,
+  'permit-revoke': permitWithdrawTask,
+  'permit-cancel': permitWithdrawTask,
+  'permit-close': permitCloseTask,
+  'permit-exit': permitCloseTask,
+  'permit-complete': permitCloseTask,
+  'permit-list': permitListTask,
+  permits: permitListTask,
+  'permit-status': permitListTask,
+  'permit-show': permitShowTask,
+  'permit-get': permitShowTask,
+  'permit-audit': permitShowTask,
+  'permit-briefing': permitBriefingTask,
+  'permit-handover': permitBriefingTask,
+  'permit-report': permitBriefingTask,
+};
+
+const PERMIT_SUBCOMMANDS = {
+  request: 'permit-request', create: 'permit-request', apply: 'permit-request', file: 'permit-request',
+  check: 'permit-check', assess: 'permit-check',
+  approve: 'permit-approve', authorize: 'permit-approve', approval: 'permit-approve',
+  extension: 'permit-extension', extend: 'permit-extension', delay: 'permit-extension',
+  'extension-approve': 'permit-extension-approve',
+  'extend-approve': 'permit-extend-approve',
+  'extension-approval': 'permit-extension-approval',
+  'wrap-approve': 'permit-wrap-approve', wrap: 'permit-wrap', wrapup: 'permit-wrapup',
+  withdraw: 'permit-withdraw', revoke: 'permit-revoke', cancel: 'permit-cancel',
+  close: 'permit-close', exit: 'permit-exit', complete: 'permit-complete',
+  list: 'permit-list', ls: 'permit-list', status: 'permit-status',
+  show: 'permit-show', get: 'permit-get', audit: 'permit-audit',
+  briefing: 'permit-briefing', handover: 'permit-handover', report: 'permit-report',
 };
 
 function local(command, args) {
   const action = operations[command];
-  const settings = flags(args, { database: string, ...action.schema }, ['database', ...action.required]);
-  const service = boundaryService({ database: settings.database });
+  const settings = flags(args, { database: string, now: string, ...action.schema }, ['database', ...action.required]);
+  const clock = settings.now ? () => decimal(settings.now, 1, MAX_TIME, 'now') : Date.now;
+  const service = boundaryService({ database: settings.database, clock });
   try {
     write(action.run(service, settings));
   } finally {
@@ -123,8 +242,16 @@ try {
     sign(args);
   } else if (command === 'verify') {
     verify(args);
-  } else if (!command || command === '--help') {
-    process.stdout.write('供热通信边界审查台\nsign | verify | ' + Object.keys(operations).join(' | ') + '\n');
+  } else if (!command || command === '--help' || command === '-h') {
+    process.stdout.write('供热通信边界审查台\n'
+      + 'sign | verify | ' + Object.keys(operations).join(' | ') + '\n'
+      + '临时许可也可用子命令：permit <request|check|approve|extension|extension-approve|withdraw|close|list|show|briefing> ...\n'
+      + '所有库命令支持可选 --now <UTC毫秒> 用于确定性演练。\n');
+  } else if (command === 'permit') {
+    const [subcommand, ...rest] = args;
+    const target = PERMIT_SUBCOMMANDS[subcommand];
+    ensure(target, 'unknown_command', 'Unknown permit subcommand; use request|check|approve|extension|extension-approve|withdraw|close|list|show|briefing');
+    local(target, rest);
   } else {
     ensure(Object.hasOwn(operations, command), 'unknown_command', 'Unknown command');
     local(command, args);

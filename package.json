@@ -9,6 +9,8 @@
     "start": "node cmd/main.js",
     "test": "node --test tests/*.test.js",
     "build": "node cmd/build.js",
-    "acceptance": "node cmd/acceptance.js"
+    "acceptance": "node cmd/acceptance.js && node cmd/permit-acceptance.js",
+    "acceptance:baseline": "node cmd/acceptance.js",
+    "acceptance:permits": "node cmd/permit-acceptance.js"
   }
 }

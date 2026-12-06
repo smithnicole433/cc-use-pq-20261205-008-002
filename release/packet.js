@@ -33,6 +33,7 @@ export function packReview(q, hash) {
       candidate: readPolicy(q, network, report.candidate.id).doc,
       window: report.window,
       observations: documents(q, report.inputs),
+      permitGrants: report.permitGrants ?? [],
       reviewed: hash,
     };
   });
@@ -56,8 +57,8 @@ function checkedAttestations(packet, network, window) {
 }
 
 export function verifyPacket(packet, expected) {
-  object(packet, ['version', 'network', 'active', 'candidate', 'window', 'observations', 'reviewed'],
-    'review packet');
+  object(packet, ['version', 'network', 'active', 'candidate', 'window', 'observations',
+    'permitGrants', 'reviewed'], 'review packet');
   object(expected, ['networkDigest', 'reviewDigest'], 'independently recorded digests');
   ensure(packet.version === FORMAT, 'version', 'Unknown review packet version');
   const anchors = {
@@ -71,13 +72,15 @@ export function verifyPacket(packet, expected) {
   const active = loadPolicy(packet.active, network);
   const candidate = loadPolicy(packet.candidate, network);
   const evidence = checkedAttestations(packet, network, window);
-  const rebuilt = evaluate(null, network, active, candidate, window, evidence);
+  const rebuilt = evaluate(null, network, active, candidate, window, evidence, packet.permitGrants ?? []);
   ensure(rebuilt.digest === anchors.reviewDigest, 'packet_review', 'Rules or evidence differ from reviewed content');
   return {
     site: network.document.site, networkDigest: anchors.networkDigest, window,
     previous: rebuilt.report.active, proposed: rebuilt.report.candidate,
     reviewDigest: rebuilt.digest, packetChecksum: digest(JSON.stringify(packet)),
     inputCount: evidence.length, coverageComplete: rebuilt.report.coverage.complete,
+    permitGrantCount: (packet.permitGrants ?? []).length,
+    permitTraffic: rebuilt.report.observed.permitTraffic,
     findings: { blockers: rebuilt.report.blockers, warnings: rebuilt.report.warnings },
   };
 }

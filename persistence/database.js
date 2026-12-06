@@ -40,6 +40,54 @@ CREATE TABLE IF NOT EXISTS events (
 ) STRICT;
 `;
 
+const PERMIT_SCHEMA = `
+CREATE TABLE IF NOT EXISTS permits (
+  id TEXT PRIMARY KEY,
+  digest TEXT NOT NULL,
+  document TEXT NOT NULL,
+  site TEXT NOT NULL,
+  network_digest TEXT NOT NULL,
+  plan_id TEXT NOT NULL,
+  plan_digest TEXT NOT NULL,
+  applicant TEXT NOT NULL,
+  order_ref TEXT,
+  reason TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('requested', 'approved', 'withdrawn', 'closed')),
+  valid_from INTEGER NOT NULL,
+  valid_through INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  approved_at INTEGER,
+  approver TEXT,
+  check_digest TEXT,
+  approval_digest TEXT,
+  approval_basis TEXT,
+  withdrawn_at INTEGER,
+  withdraw_reason TEXT,
+  closed_at INTEGER,
+  close_note TEXT
+) STRICT;
+CREATE INDEX IF NOT EXISTS permits_status ON permits(status, valid_from);
+CREATE TABLE IF NOT EXISTS permit_extensions (
+  id INTEGER PRIMARY KEY,
+  permit_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  requested_at INTEGER NOT NULL,
+  applicant TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  order_ref TEXT,
+  requested_through INTEGER NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('requested', 'approved', 'rejected')),
+  decided_at INTEGER,
+  approver TEXT,
+  decision_basis TEXT,
+  final_through INTEGER,
+  digest TEXT NOT NULL,
+  UNIQUE(permit_id, seq)
+) STRICT;
+CREATE INDEX IF NOT EXISTS permit_extensions_permit ON permit_extensions(permit_id, seq);
+`;
+
 function atomic(db, begin, work) {
   db.exec(begin);
   try {
@@ -64,10 +112,12 @@ export function store(file) {
   try {
     db.exec('PRAGMA busy_timeout = 4000; PRAGMA foreign_keys = ON;');
     const version = db.prepare('PRAGMA user_version').get().user_version;
-    ensure(version === 0 || version === 1, 'database_version', 'Unknown database version');
+    ensure(version === 0 || version === 1 || version === 2, 'database_version', 'Unknown database version');
     db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;');
     if (version === 0) {
-      atomic(db, 'BEGIN IMMEDIATE', () => db.exec(SCHEMA + ' PRAGMA user_version = 1;'));
+      atomic(db, 'BEGIN IMMEDIATE', () => db.exec(SCHEMA + PERMIT_SCHEMA + ' PRAGMA user_version = 2;'));
+    } else if (version === 1) {
+      atomic(db, 'BEGIN IMMEDIATE', () => db.exec(PERMIT_SCHEMA + ' PRAGMA user_version = 2;'));
     }
   } catch (error) {
     db.close();

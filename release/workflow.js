@@ -4,6 +4,7 @@ import { appendEvent, installation } from '../persistence/database.js';
 import { contractViolations } from '../policy/intervals.js';
 import { loadPolicy } from '../policy/rules.js';
 import { evaluate, reviewTime } from './analysis.js';
+import { loadReviewGrants } from './permit-workflow.js';
 
 export function activeNetwork(state) {
   const network = loadNetwork(JSON.parse(state.network));
@@ -54,7 +55,7 @@ function candidateReview(q, state, network, window) {
   ensure(state.candidate !== null, 'candidate_missing', 'No staged candidate');
   const active = readPolicy(q, network, state.active);
   const candidate = readPolicy(q, network, state.candidate);
-  return evaluate(q, network, active, candidate, window);
+  return evaluate(q, network, active, candidate, window, undefined, loadReviewGrants(q));
 }
 
 export function saveReview(q, raw, now) {

@@ -10,10 +10,11 @@
 npm test
 npm run build
 npm run acceptance
+npm run acceptance:permits
 npm start -- --help
 ```
 
-验收会在临时目录生成密钥、文档和数据库，通过命令入口核对未知流量范围、部分采集补齐、旧审查拒绝使用、确认扩大范围、重启读取和独立核验。使用的地址都是合成文档专用地址。
+`npm run acceptance` 依次运行基线审查演练 `cmd/acceptance.js` 与两条独立临时检修路径的演练 `cmd/permit-acceptance.js`（后者用固定 `--now` 时钟实办发起、审批、临近截止、收尾批准和退出）。所有库命令都接受可选 `--now <UTC毫秒>` 以确定性地演练时间相关流程；生产运行不传该参数，使用系统时钟，事件时间仍须单调不减。
 
 ## 网络、规则和采集文件
 
@@ -42,6 +43,32 @@ node cmd/main.js submit --database review.sqlite --input observation.json
 - `handover --expects <当前基准>` 复核当前批准后，生成带策略、边界、摘要与批准依据的移交单。初次安装的基准须额外使用 `--bootstrap`，其事实和审查后批准有不同标注。移交单不含采集原件，不能凭这份单据判断生产设备已生效。
 
 以上命令都需要 `--database <库>`。时间参数均为十进制 UTC 毫秒，区间是左闭右开。较密集窗口超过容量时可缩短窗口重新审查。运维应通过所管理的系统时间保证事件排序。
+
+## 临时检修许可
+
+抢修诊断只需在短时间、确切方向与设备范围内读取特定端口。临时检修许可是带确切范围和期限的**独立时间叠加授权**：它不写入策略表、不改变当前批准基准，到期、撤回或关闭后不产生任何永久放行。每条许可必须对应发起时当前有效的计划（`plan` 为当前基准编号，服务端同时绑定其摘要），方向、协议、端口闭区间与设备范围都按网络文档校验，反向不自动授权。
+
+许可申请文档格式为 1，含 `site`、`id`（小写连字符标识，库内唯一）、`plan`、`applicant`（本地记录标识）、`scope`（与策略路径同形：`source`/`target` 分区、`protocol`、`ports`）、`validFrom`/`validThrough`（对齐到整点分钟的 UTC 毫秒，左闭右开，跨度不超过 30 天）；可选 `reason`、`order`（业务工单/批准依据编号）与 `devices`（`{ "source": [IPv4...], "target": [IPv4...] }`，地址必须分别落在路径两端分区的登记网段内，用于把设备范围钉到具体地址；缺省表示该方向分区内全部已登记地址）。
+
+生命周期命令（均需 `--database`，除 `sign`/`verify` 外都支持可选 `--now`）：
+
+- `permit-request --input <许可文档>`：发起登记，状态 `requested`，返回请求摘要与服务端预检结论 `boundaryCompliant`/`boundaryViolations`、`check` 摘要。请求即使触及隔离边界也可留痕，但不能进入审批。
+- `permit-check [--id <许可编号>] [--input <许可文档>]`：独立静态核验。列出与 `forbidden` 强制隔离合约的区间冲突、相对当前有效计划在许可端口区间上的逐段获胜规则与“新打开”端口，并给出可用于审批绑定的 `digest`。
+- `permit-approve --id <编号> --operator <审批人> --basis <明确业务批准依据> [--check <预检摘要>] [--expects <计划编号>]`：审批。在同一事务内重新读取当前计划、重算边界与摘要；许可范围与任何强制禁止区间相交即拒绝（`permit_boundary`），绑定计划已不是当前有效基准即拒绝（`plan_changed`），许可在审批时已过截止即拒绝（`permit_expired`）。审批不能只凭申请人声明：审批人标识、业务依据与服务端重算的 `check`/决策摘要一并落事件。同一批准事实重复提交返回 `duplicate: true`；不同审批事实报 `approval_conflict`。
+- `permit-extension --id <编号> --through <新最后截止毫秒> --applicant <申请人> --reason <收尾原因> [--order <工单>]`：临近截止时发起延时/收尾请求，状态 `requested`；已有待批延期或新截止不晚于当前最后截止时拒绝。
+- `permit-wrap-approve --id <编号> --seq <序号> --operator <审批人> --basis <收尾批准依据>`（别名 `permit-extension-approve`、`permit-extend-approve`）：批准有条件收尾，写入明确的最后截止 `finalThrough` 与业务批准依据，许可进入 `wrap-up` 收尾相位；范围不变且再次过隔离边界。同一批准事实可原样重取。
+- `permit-withdraw --id <编号> --operator <操作人> [--reason <原因>]`：撤回。对 `requested` 许可是撤销尚未兑现的申请；对 `approved` 许可是提前撤回，撤回时刻之后的分钟不再归属该许可，撤回前的证据保留。
+- `permit-close --id <编号> [--operator <操作人>] [--note <备注>]`：维修路径退出登记，状态 `closed`；关闭不追溯否定有效期内的通信。
+- `permit-list [--status requested|approved|withdrawn|closed] [--phase pending-approval|not-started|active|wrap-up|expired|withdrawn|closed]` 与别名 `permits`：按当前时钟计算相位。
+- `permit-show --id <编号>` 与别名 `permit-audit`：重算许可文档、延期文档、绑定计划的摘要一致性，返回全部 `permit-*` 事件与延期审批事实；旧收尾证据长期可核对。
+- `permit-briefing`（别名 `permit-handover`）：仅返回移交用分类简报。
+- 也可用子命令形式：`permit <request|check|approve|extension|extension-approve|withdraw|close|list|show|briefing> ...`，参数与上面的扁平命令一致。
+
+相位与交接区分：`requested` 是尚未兑现的新请求（含待批延期）；`approved` 但 `validFrom` 未到为 `not-started`（已获准但当前不授权）；当前时间在原窗口内为 `active`；存在已批准延期且时间进入原截止之后的尾部为 `wrap-up`（有条件收尾，最后截止与批准依据见 `phases`）；过了最后截止为 `expired`；`withdrawn`/`closed` 为已退出事项。`handover --expects <当前基准> [--bootstrap]` 的移交单新增 `temporaryPermits` 段：`pendingRequests`（未兑现的许可申请与延期申请）、`upcoming`（已获准未开始）、`authorized`（当前有效与有条件收尾，含最后截止和批准依据）、`settled`（撤回/关闭/过期，附 `permit-audit` 核对入口）、完整 `permits` 记录（每条含 `phases` 有效阶段区间与依据）以及中文 `phaseNotes`，说明每条放行规则仅在哪一阶段有效。每条许可是独立记录，关闭或撤回其中一条不会改动另一条授权；移交单仍不含采集原件或签发密钥。
+
+审查如何对待临时通信：`review` 按每个观察分钟的时刻判定哪些已批准许可对该分钟有效，再按方向、协议、端口闭区间与可选设备地址匹配。被有效许可覆盖的基线拒绝流量计入报告 `observed.permitTraffic`（含许可编号、请求摘要、相位与分相位计数、当时基线获胜决策），不再计入 `active-policy-drift` 阻断；未被任何有效许可覆盖的越界通过流量仍照常阻断。报告固定写入 `permitGrants`（本次使用的许可上下文快照），`audit --digest` 与 `pack`/`verify` 用同一快照重算，因此许可事后撤回、关闭或计划变更都不能改写当时结论，离线复核包也能核验临时出处。临时观察不会被重算成永久基准的正常放行：审查中的 `active` 永远是已批准基准，必要合约次数仍只按合约路径统计；要把诊断端口并入永久策略，必须另行 `stage` 候选、`review`、并在 `approval` 时显式 `--allow-expansion`，与临时许可的批准事实完全分开。
+
+`tests/permit.test.js` 用可控时钟覆盖上述规则与两条路径的完整叙事；`cmd/permit-acceptance.js` 通过真实命令入口（含子命令与别名、`--now`）演练两条独立路径的发起、审批、临近截止、收尾批准、退出、变更审查出处核对与移交分类。
 
 ## 查证
 
